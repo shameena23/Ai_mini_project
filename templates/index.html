@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>AI Hangman</title>
+    <style>
+        /* Basic Professional Styling */
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7f6; color: #333; margin: 0; padding: 20px; text-align: center; }
+        .container { max-width: 800px; margin: 0 auto; background: #fff; padding: 30px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        h1 { color: #007bff; margin-bottom: 30px; }
+        #word-display { font-size: 3em; letter-spacing: 0.5em; margin: 40px 0; color: #343a40; font-weight: bold; }
+        #status-bar { display: flex; justify-content: space-around; margin-bottom: 20px; font-size: 1.1em; }
+
+        /* --- PROFESSIONAL HANGMAN DRAWING CSS --- */
+        #hangman-visual { height: 150px; position: relative; margin: 20px auto; width: 60px; }
+        /* Base Hangman Part Styles (All hidden by default) */
+        .part { display: none; } 
+        #hangman-visual .arm, #hangman-visual .leg { 
+            width: 2px; 
+            height: 25px; 
+            background-color: #dc3545; 
+            position: absolute; 
+            left: 50%; 
+            margin-left: -1px; 
+            transform-origin: top; 
+        }
+        .arm { height: 20px; }
+        .leg { height: 25px; }
+
+        .correct { color: #28a745; font-weight: bold; }
+        .incorrect { color: #dc3545; font-weight: bold; }
+        #keyboard { display: grid; grid-template-columns: repeat(13, 1fr); gap: 5px; max-width: 700px; margin: 0 auto 30px; }
+        .key { padding: 10px 0; font-size: 1.2em; cursor: pointer; background-color: #e9ecef; border: 1px solid #ced4da; border-radius: 4px; transition: background-color 0.1s; }
+        .key:hover:not(:disabled) { background-color: #ced4da; }
+        .key:disabled { background-color: #adb5bd; color: #6c757d; cursor: not-allowed; }
+        #ai-probability { background: #f8f9fa; border: 1px solid #e9ecef; padding: 15px; border-radius: 6px; text-align: left; margin-top: 20px; }
+        .ai-bar { height: 10px; background-color: #007bff; border-radius: 5px; margin-top: 5px; }
+        .ai-label { font-weight: bold; margin-right: 10px; }
+        .result-message { font-size: 1.5em; font-weight: bold; margin-top: 30px; }
+        #new-game-btn { padding: 10px 20px; font-size: 1.1em; background-color: #28a745; color: white; border: none; border-radius: 4px; cursor: pointer; margin-top: 20px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>AI Hangman Game</h1>
+
+        <div id="status-bar">
+            <span id="mistakes-count">Mistakes: {{ mistakes }} / {{ max_mistakes }}</span>
+        </div>
+        
+        <div id="hangman-visual">
+            <div style="position: absolute; left: 50%; width: 2px; height: 150px; background-color: #343a40;"></div>
+            <div style="position: absolute; left: 50%; top: 0; width: 60px; height: 2px; background-color: #343a40; margin-left: -30px;"></div>
+            <div id="rope" class="part" style="position: absolute; left: 50%; top: 2px; width: 2px; height: 15px; background-color: #dc3545;"></div>
+            
+            <div id="head" class="part" style="width: 20px; height: 20px; border: 2px solid #dc3545; border-radius: 50%; position: absolute; left: 50%; top: 17px; margin-left: -10px;"></div>
+            <div id="body" class="part" style="width: 2px; height: 40px; background-color: #dc3545; position: absolute; left: 50%; top: 39px; margin-left: -1px;"></div>
+            <div id="arm-left" class="part arm" style="transform: rotate(45deg); top: 40px;"></div>
+            <div id="arm-right" class="part arm" style="transform: rotate(-45deg); top: 40px;"></div>
+            <div id="leg-left" class="part leg" style="transform: rotate(-45deg); top: 78px;"></div>
+            <div id="leg-right" class="part leg" style="transform: rotate(45deg); top: 78px;"></div>
+        </div>
+        
+
+        <div id="word-display">{{ pattern }}</div>
+        
+        <div id="guessed-letters">
+            <span class="correct-list">Correct: </span> | 
+            <span class="incorrect-list">Incorrect: </span>
+        </div>
+        
+        <div id="ai-probability">
+            **AI's Next Best Guess Probability (Heuristic Search):**
+            {% for letter, prob in ai_guesses %}
+                <div style="display: flex; align-items: center; margin-bottom: 5px;">
+                    <span class="ai-label">{{ letter }}: {{ prob }}%</span>
+                    <div style="flex-grow: 1; height: 15px; background-color: #e9ecef; border-radius: 5px;">
+                        <div class="ai-bar" style="width: {{ prob }}%;"></div>
+                    </div>
+                </div>
+            {% endfor %}
+            {% if not ai_guesses %}
+                <p>No words remaining in the dictionary that match the pattern.</p>
+            {% endif %}
+        </div>
+
+        <div id="keyboard">
+            {% for char_code in range(65, 91) %}
+                {% set letter = chr(char_code) %}
+                <button 
+                    class="key" 
+                    data-letter="{{ letter }}" 
+                    {% if letter in guessed_letters %} disabled {% endif %}
+                >
+                    {{ letter }}
+                </button>
+            {% endfor %}
+        </div>
+
+        <div id="result-message" class="result-message" style="display: none;"></div>
+        <button id="new-game-btn" onclick="newGame()">New Game</button>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            document.querySelectorAll('.key').forEach(button => {
+                button.addEventListener('click', handleGuess);
+            });
+            // Initial UI setup
+            drawHangman({{ mistakes }}); 
+            updateGuessedLetters({{ guessed_letters | tojson }}, {{ target_word | tojson if target_word else '[]'}});
+        });
+
+        // Function to update the professional CSS/DIV-based Hangman drawing
+        function drawHangman(mistakes) {
+            const parts = [
+                'head', 'body', 'arm-left', 'arm-right', 'leg-left', 'leg-right', 'rope' // 7 parts corresponding to 1-7 mistakes
+            ];
+            
+            parts.forEach((id, index) => {
+                const element = document.getElementById(id);
+                if (element) {
+                    element.style.display = (index < mistakes) ? 'block' : 'none';
+                }
+            });
+        }
+
+        function updateUI(data) {
+            document.getElementById('word-display').textContent = data.pattern;
+            document.getElementById('mistakes-count').textContent = `Mistakes: ${data.mistakes} / {{ max_mistakes }}`;
+            
+            drawHangman(data.mistakes); 
+
+            const correctLetters = data.target_word ? data.target_word.split('') : [];
+            updateGuessedLetters(data.guessed_letters, correctLetters);
+            
+            updateAIProbability(data.ai_guesses);
+
+            if (data.status !== 'playing') {
+                const message = document.getElementById('result-message');
+                message.style.display = 'block';
+                document.getElementById('keyboard').style.display = 'none';
+
+                if (data.status === 'won') {
+                    message.textContent = `🎉 YOU WON! The word was ${data.target_word}!`;
+                    message.style.color = '#28a745';
+                } else if (data.status === 'lost') {
+                    message.textContent = `💀 GAME OVER. The word was ${data.target_word}.`;
+                    message.style.color = '#dc3545';
+                }
+            } else {
+                document.getElementById('result-message').style.display = 'none';
+                document.getElementById('keyboard').style.display = 'grid';
+            }
+        }
+
+        function updateGuessedLetters(guessed, correctWordLetters = []) {
+            let correctHTML = '<span class="correct-list">Correct: </span>';
+            let incorrectHTML = '<span class="incorrect-list">Incorrect: </span>';
+            let correctLettersSet = new Set(correctWordLetters);
+            
+            document.querySelectorAll('.key').forEach(button => {
+                const letter = button.getAttribute('data-letter');
+                
+                if (guessed.includes(letter)) {
+                    button.disabled = true;
+                    if (correctLettersSet.has(letter)) {
+                        correctHTML += `<span class="correct">${letter}, </span>`;
+                    } else {
+                        incorrectHTML += `<span class="incorrect">${letter}, </span>`;
+                    }
+                } else {
+                    button.disabled = false;
+                }
+            });
+
+            const finalCorrect = correctHTML.endsWith(', </span>') ? correctHTML.slice(0, -8) + '</span>' : correctHTML;
+            const finalIncorrect = incorrectHTML.endsWith(', </span>') ? incorrectHTML.slice(0, -8) + '</span>' : incorrectHTML;
+
+            document.getElementById('guessed-letters').innerHTML = finalCorrect + ' | ' + finalIncorrect;
+        }
+
+        function updateAIProbability(aiGuesses) {
+            const container = document.getElementById('ai-probability');
+            let html = '<strong>AI\'s Next Best Guess Probability (Heuristic Search):</strong>';
+            
+            if (aiGuesses && aiGuesses.length > 0) {
+                aiGuesses.forEach(([letter, prob]) => {
+                    html += `
+                        <div style="display: flex; align-items: center; margin-bottom: 5px;">
+                            <span class="ai-label">${letter}: ${prob}%</span>
+                            <div style="flex-grow: 1; height: 15px; background-color: #e9ecef; border-radius: 5px;">
+                                <div class="ai-bar" style="width: ${prob}%;"></div>
+                            </div>
+                        </div>
+                    `;
+                });
+            } else {
+                html += '<p>No clear probability based on remaining words.</p>';
+            }
+            container.innerHTML = html;
+        }
+
+        async function handleGuess(event) {
+            const letter = event.target.getAttribute('data-letter');
+            
+            try {
+                const response = await fetch('/guess', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ letter: letter })
+                });
+
+                const data = await response.json();
+                
+                if (response.ok) {
+                    updateUI(data);
+                } else {
+                    alert(`Error: ${data.error}`);
+                }
+            } catch (error) {
+                console.error('Fetch error:', error);
+                alert('An error occurred while making the guess.');
+            }
+        }
+
+        async function newGame() {
+            try {
+                const response = await fetch('/new_game', { method: 'POST' });
+                if (response.ok) {
+                    // FIX: Redirect to the root URL to force a clean server request and reset state
+                    window.location.href = '/'; 
+                } else {
+                    alert('Could not start a new game.');
+                }
+            } catch (error) {
+                console.error('Fetch error:', error);
+                alert('An error occurred while starting a new game.');
+            }
+        }
+    </script>
+</body>
+</html>
